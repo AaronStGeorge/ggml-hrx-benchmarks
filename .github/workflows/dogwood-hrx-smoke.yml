@@ -1,0 +1,85 @@
+name: Dogwood HRX smoke
+
+on: workflow_dispatch
+
+permissions: {}
+
+concurrency:
+  group: dogwood-hrx-smoke
+  cancel-in-progress: false
+
+env:
+  STAGING_RELEASE_TAG: hrx-b148
+  STAGING_RELEASE_SHA256: 1f66510c79f99d080ae94827e9c4138a724d3c919bbb25b378bc619299bf879f
+
+jobs:
+  prepare_package:
+    name: Fetch pinned staging package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - name: Download and verify the release archive
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::Dispatch the Dogwood smoke from main."
+            exit 1
+          fi
+
+          archive="llama-${STAGING_RELEASE_TAG}-bin-manylinux-hrx-x64.tar.gz"
+          curl --fail --silent --show-error --location --retry 2 --max-time 180 \
+            --output "$RUNNER_TEMP/$archive" \
+            "https://github.com/ROCm/ggml-staging-automation/releases/download/$STAGING_RELEASE_TAG/$archive"
+          printf '%s  %s\n' "$STAGING_RELEASE_SHA256" "$RUNNER_TEMP/$archive" |
+            sha256sum --check --strict
+
+      - name: Upload verified package for this run
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: llama-cpp-package-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/llama-${{ env.STAGING_RELEASE_TAG }}-bin-manylinux-hrx-x64.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  dogwood_hrx_smoke:
+    name: Dogwood / HRX smoke
+    needs: prepare_package
+    if: github.repository == 'AaronStGeorge/ggml-hrx-benchmarks' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, Linux, X64, dogwood-ggml-staging]
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    env:
+      DOGWOOD_ATTEMPT_NAME: dogwood-hrx-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Checkout benchmark repository
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download this run's verified package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.prepare_package.outputs.artifact_id }}
+          path: ${{ runner.temp }}/${{ env.DOGWOOD_ATTEMPT_NAME }}
+
+      - name: Run pp128 on HRX0
+        id: smoke
+        run: exec python3 -I scripts/run_dogwood_hrx_smoke.py
+
+      - name: Upload Dogwood smoke results
+        if: ${{ always() && (steps.smoke.outcome == 'success' || steps.smoke.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.DOGWOOD_ATTEMPT_NAME }}
+          path: ${{ runner.temp }}/${{ env.DOGWOOD_ATTEMPT_NAME }}/results
+          if-no-files-found: error
+
+      - name: Confirm teardown and remove attempt files
+        if: ${{ always() && steps.checkout.outcome == 'success' }}
+        run: python3 -I scripts/run_dogwood_hrx_smoke.py --cleanup

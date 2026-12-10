@@ -19,7 +19,7 @@ import subprocess
 import sys
 
 
-RUNNER_NAME = "dogwood-ggml-staging"
+RUNNER_NAME = "dogwood-hrx-benchmarks"
 CACHE_ROOT = Path("/srv/loom-models/cache")
 MODEL_NAME = "Qwen3-0.6B-Q4_K_M.gguf"
 MODEL_SHA256 = "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a"

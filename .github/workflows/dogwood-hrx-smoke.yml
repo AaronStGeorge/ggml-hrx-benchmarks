@@ -48,7 +48,7 @@ jobs:
     name: Dogwood / HRX smoke
     needs: prepare_package
     if: github.repository == 'AaronStGeorge/ggml-hrx-benchmarks' && github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, Linux, X64, dogwood-ggml-staging]
+    runs-on: [self-hosted, Linux, X64, dogwood-hrx-benchmarks]
     timeout-minutes: 15
     permissions:
       contents: read

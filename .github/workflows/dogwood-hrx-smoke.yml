@@ -3,14 +3,10 @@ name: Dogwood HRX smoke
 on:
   workflow_dispatch:
     inputs:
-      fork_run_id:
-        description: Successful AaronStGeorge/llama.cpp HRX package run ID (empty uses staging)
+      llama_sha:
+        description: Full commit SHA from ggml-org/llama.cpp
         type: string
-        default: ''
-      fork_sha:
-        description: Full source SHA of the selected fork package
-        type: string
-        default: ''
+        required: true
 
 permissions: {}
 
@@ -18,18 +14,15 @@ concurrency:
   group: dogwood-hrx-smoke
   cancel-in-progress: false
 
-env:
-  STAGING_RELEASE_TAG: hrx-b148
-  STAGING_RELEASE_SHA256: 1f66510c79f99d080ae94827e9c4138a724d3c919bbb25b378bc619299bf879f
-
 jobs:
   prepare_package:
-    name: Prepare verified HRX package
+    name: Build and package HRX / CPU
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 180
     permissions:
       contents: read
-      actions: read
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 2
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
     steps:
@@ -38,31 +31,38 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Fetch selected fork package
-        if: inputs.fork_run_id != ''
+      - name: Checkout requested llama.cpp revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ggml-org/llama.cpp
+          ref: ${{ inputs.llama_sha }}
+          path: llama.cpp
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build python3-venv
+
+      - name: Restore HRX SDK
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/hrx-sdk
+          key: hrx-sdk-v0.2.0-ubuntu-24.04-x64-release-v1
+
+      - name: Pull benchmark verification image
+        run: |
+          docker pull "$(python3 -c 'import sys; sys.path.insert(0, "scripts"); from run_dogwood_hrx_smoke import IMAGE; print(IMAGE)')"
+
+      - name: Build and verify package
         env:
-          GH_TOKEN: ${{ secrets.HRX_ARTIFACT_READ_TOKEN || github.token }}
-          FORK_RUN_ID: ${{ inputs.fork_run_id }}
-          FORK_SHA: ${{ inputs.fork_sha }}
+          LLAMA_SHA: ${{ inputs.llama_sha }}
         run: |
-          python3 scripts/fetch_fork_package.py --run-id "$FORK_RUN_ID" --sha "$FORK_SHA" --output "$RUNNER_TEMP/package-inputs"
+          python3 scripts/package_hrx.py --source llama.cpp --sha "$LLAMA_SHA" --sdk "$RUNNER_TEMP/hrx-sdk" --work "$RUNNER_TEMP/hrx-build" --output "$RUNNER_TEMP/package-inputs"
 
-      - name: Download and verify the release archive
-        if: inputs.fork_run_id == ''
-        shell: bash
+      - name: Compare Python build recipe
         run: |
-          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
-            echo "::error::Dispatch the Dogwood smoke from main."
-            exit 1
-          fi
-
-          mkdir -p "$RUNNER_TEMP/package-inputs"
-          archive="llama-${STAGING_RELEASE_TAG}-bin-manylinux-hrx-x64.tar.gz"
-          curl --fail --silent --show-error --location --retry 2 --max-time 180 \
-            --output "$RUNNER_TEMP/package-inputs/$archive" \
-            "https://github.com/ROCm/ggml-staging-automation/releases/download/$STAGING_RELEASE_TAG/$archive"
-          printf '%s  %s\n' "$STAGING_RELEASE_SHA256" "$RUNNER_TEMP/package-inputs/$archive" |
-            sha256sum --check --strict
+          python3 scripts/build_llama_hrx_compare.py llama.cpp "$RUNNER_TEMP/hrx-sdk" "$RUNNER_TEMP/hrx-build"
 
       - name: Upload verified package for this run
         id: upload
@@ -84,7 +84,6 @@ jobs:
       contents: read
       actions: read
     env:
-      HRX_PACKAGE_SOURCE: ${{ inputs.fork_run_id != '' && 'llama.cpp' || 'staging' }}
       DOGWOOD_ATTEMPT_NAME: dogwood-hrx-smoke-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - name: Checkout benchmark repository

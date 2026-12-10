@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
-"""Run one offline HRX benchmark against a verified staging release package."""
+"""Run one offline HRX benchmark against a verified release or fork CI package."""
 
 from __future__ import annotations
 
@@ -23,6 +23,8 @@ RUNNER_NAME = "dogwood-hrx-benchmarks"
 CACHE_ROOT = Path("/srv/loom-models/cache")
 MODEL_NAME = "Qwen3-0.6B-Q4_K_M.gguf"
 MODEL_SHA256 = "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a"
+STORIES_MODEL_NAME = "stories15M-q4_0.gguf"
+STORIES_MODEL_SHA256 = "66967fbece6dbe97886593fdbb73589584927e29119ec31f08090732d1861739"
 KFD_NODES = Path("/sys/class/kfd/kfd/topology/nodes")
 DRM_DEVICES = Path("/dev/dri")
 DRM_SYSFS = Path("/sys/class/drm")
@@ -35,7 +37,10 @@ BENCH_TIMEOUT_SECONDS = 300
 
 
 def verified_model() -> Path:
-    value = os.environ.get("DOGWOOD_GGUF_PATH", "")
+    fork_package = os.environ.get("HRX_PACKAGE_SOURCE") == "llama.cpp"
+    model_name = STORIES_MODEL_NAME if fork_package else MODEL_NAME
+    model_sha = STORIES_MODEL_SHA256 if fork_package else MODEL_SHA256
+    value = f"loom-assets/blob/sha256/{model_sha}" if fork_package else os.environ.get("DOGWOOD_GGUF_PATH", "")
     relative = Path(value)
     if not value or relative.is_absolute() or ".." in relative.parts:
         raise ValueError(f"Set DOGWOOD_GGUF_PATH to a file relative to {CACHE_ROOT}")
@@ -45,9 +50,9 @@ def verified_model() -> Path:
         raise ValueError(f"Cached GGUF missing or outside {cache}: {relative}")
     with model.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    if digest != MODEL_SHA256:
+    if digest != model_sha:
         raise ValueError(f"Cached GGUF SHA-256 mismatch for {relative}: {digest}")
-    logging.info("Verified %s SHA-256 %s", MODEL_NAME, digest)
+    logging.info("Verified %s SHA-256 %s", model_name, digest)
     return model
 
 
@@ -139,13 +144,27 @@ def run_smoke(attempt: Path, results: Path) -> None:
     logging.info("Runner: %s", observed_runner)
     devices = gpu_options()
     model = verified_model()
-    release_tag = os.environ["STAGING_RELEASE_TAG"]
-    package_root = f"llama-{release_tag}"
-    logging.info("Staging release: %s", release_tag)
+    fork_package = os.environ.get("HRX_PACKAGE_SOURCE") == "llama.cpp"
+    if fork_package:
+        package_root = "."
+        archive_name = "hrx-ci.tar.gz"
+        binary = "/package/build-ci-release/bin/llama-bench"
+        libraries = "/package/build-ci-release/bin:/package/hrx-runtime/lib"
+        model_name = STORIES_MODEL_NAME
+        shutil.copy2(attempt / "source.json", results / "source.json")
+        logging.info("Fork package: %s", (results / "source.json").read_text())
+    else:
+        release_tag = os.environ["STAGING_RELEASE_TAG"]
+        package_root = f"llama-{release_tag}"
+        archive_name = f"{package_root}-bin-manylinux-hrx-x64.tar.gz"
+        binary = "/package/bin/llama-bench"
+        libraries = "/package/lib"
+        model_name = MODEL_NAME
+        logging.info("Staging release: %s", release_tag)
     with (results / "extract.log").open("w", encoding="utf-8") as log:
         subprocess.run([
             sys.executable, "-I", str(EXTRACTOR),
-            "--archive", str(attempt / f"{package_root}-bin-manylinux-hrx-x64.tar.gz"),
+            "--archive", str(attempt / archive_name),
             "--package-root-name", package_root,
             "--output-dir", str(attempt / "package"),
         ], check=True, stdout=log, stderr=subprocess.STDOUT)
@@ -155,7 +174,7 @@ def run_smoke(attempt: Path, results: Path) -> None:
     scratch.mkdir(mode=0o700)
     for child in ("home", "cache", "tmp"):
         (scratch / child).mkdir()
-    model_mount = f"/model/{MODEL_NAME}"
+    model_mount = f"/model/{model_name}"
     command = [
         "docker", "run", "--rm", "--pull=never", "--name", attempt.name, "--read-only",
         "--label", f"{CONTAINER_LABEL}={attempt.name}",
@@ -164,12 +183,12 @@ def run_smoke(attempt: Path, results: Path) -> None:
         "--security-opt", "no-new-privileges",
         "--env", "HOME=/run/home", "--env", "XDG_CACHE_HOME=/run/cache",
         "--env", "TMPDIR=/run/tmp", "--env", "LOOM_SERVE_DIR=/run/loom",
-        "--env", "PYTHONNOUSERSITE=1", "--env", "LD_LIBRARY_PATH=/package/lib",
+        "--env", "PYTHONNOUSERSITE=1", "--env", f"LD_LIBRARY_PATH={libraries}",
         "--env", "ROCR_VISIBLE_DEVICES=0", *devices,
         "--mount", f"type=bind,src={attempt / 'package'},dst=/package,readonly",
         "--mount", f"type=bind,src={model},dst={model_mount},readonly",
         "--mount", f"type=bind,src={scratch},dst=/run", "--workdir", "/run",
-        IMAGE, "/package/bin/llama-bench", "--offline", "-m", model_mount,
+        IMAGE, binary, "--offline", "-m", model_mount,
         "-dev", "HRX0", "-ngl", "99", "-p", "128", "-n", "0", "-d", "0",
         "-r", "1", "-o", "json", "-v",
     ]

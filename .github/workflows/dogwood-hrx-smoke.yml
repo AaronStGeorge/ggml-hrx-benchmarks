@@ -72,6 +72,7 @@ jobs:
           path: ${{ runner.temp }}/package-inputs/
           if-no-files-found: error
           compression-level: 0
+          retention-days: 1
 
   dogwood_hrx_smoke:
     name: Dogwood / HRX smoke

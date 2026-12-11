@@ -1,0 +1,140 @@
+"""Exercise planning against release and Actions snapshots without any runner or credentials."""
+
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import plan
+
+
+HRX = "1" * 40
+STABLE = "2" * 40
+BINARY = "3" * 40
+ASSET_DIGEST = "sha256:" + "4" * 64
+CATALOG = json.loads((plan.ROOT / "catalog.json").read_text())
+DECODE = {"benchmark": "decode", "target": HRX, "model": "tinystories", "tokens": 16, "repetitions": 3}
+PPL = {"benchmark": "perplexity", "target": "vulkan", "model": "tinystories", "corpus": "wiki-test",
+       "context": 256}
+
+
+def release_asset(tag):
+    name = f"llama-{tag}-bin-ubuntu-vulkan-x64.tar.gz"
+    return {"name": name, "state": "uploaded", "digest": ASSET_DIGEST,
+            "browser_download_url": f"https://github.com/{plan.UPSTREAM}/releases/download/{tag}/{name}"}
+
+
+def published(tag, assets):
+    return {"tag_name": tag, "assets": assets, "published_at": "2026-12-04T08:21:49Z", "draft": False}
+
+
+class PlanTests(unittest.TestCase):
+    def test_mixed_requests_keep_order_and_duplicate(self):
+        release = {"tag": "b123", "stable_tag": "v1", "stable_sha": STABLE,
+                   "url": release_asset("b123")["browser_download_url"], "digest": ASSET_DIGEST}
+        requests = [DECODE, PPL, dict(DECODE, target="vulkan"), dict(PPL, target=HRX, chunks=4), DECODE]
+        hit = {"id": 56, "run_id": 19}
+        with (patch.object(plan, "recipe", return_value={"producer": "hash"}),
+              patch.object(plan, "resolve_vulkan", return_value=(BINARY, release)) as resolve,
+              patch.object(plan, "lookup_package", side_effect=[hit, None]) as lookup):
+            result = plan.plan(requests)
+        resolve.assert_called_once_with()
+        hrx, vulkan = result["packages"]
+        self.assertEqual([call.args[0] for call in lookup.call_args_list], [hrx, vulkan])
+        self.assertEqual(result["schema_version"], 1)
+        self.assertEqual(result["assets"], CATALOG)
+        self.assertEqual(result["packages"][vulkan],
+                         {"backend": "vulkan", "source_sha": BINARY, "artifact": None, "release": release})
+        steps = result["steps"]
+        self.assertEqual([s["runner"] for s in steps], ["github"] * 2 + ["dogwood"] * 5)
+        self.assertEqual([s["script"] for s in steps[:2]], ["scripts/restore_package.py", "scripts/fetch_vulkan.py"])
+        self.assertEqual([s["id"] for s in steps[:2]], [hrx, vulkan])
+        self.assertIn("56", steps[0]["args"])
+        self.assertIn("19", steps[0]["args"])
+        self.assertIn(ASSET_DIGEST, steps[1]["args"])
+        for index, (request, step) in enumerate(zip(requests, steps[2:], strict=True), 1):
+            output = f"results/run-{index:04}.json"
+            self.assertEqual((step["id"], step["output"]), (f"run-{index:04}", output))
+            self.assertEqual(step["script"], f"benchmarks/{request['benchmark']}.py")
+            args = dict(zip(step["args"][::2], step["args"][1::2], strict=True))
+            is_hrx = request["target"] == HRX
+            binary = "llama-bench" if request["benchmark"] == "decode" else "llama-perplexity"
+            self.assertEqual(args["--binary"], f"packages/{hrx if is_hrx else vulkan}/bin/{binary}")
+            self.assertEqual(args["--output"], output)
+            self.assertEqual(args["--source-sha"], HRX if is_hrx else BINARY)
+            self.assertEqual(args["--device"], "HRX0" if is_hrx else "Vulkan0")
+            self.assertEqual(args["--model"], "data/tinystories")
+            if request["benchmark"] == "perplexity":
+                self.assertEqual((args["--context"], args["--corpus"], args["--chunks"]),
+                                 ("256", "data/wiki-test", str(request.get("chunks", 1))))
+
+    def test_requests_reject_invalid_data_before_any_github_query(self):
+        invalid = ([], {}, [DECODE] * 257, [None], [dict(DECODE, target="master")],
+                   [dict(DECODE, benchmark="unknown")], [dict(DECODE, model="wiki-test")],
+                   [dict(DECODE, mount="/")], [dict(DECODE, tokens=True)], [dict(DECODE, repetitions=2.5)],
+                   [dict(PPL, corpus="../wiki-test")], [dict(PPL, chunks=0)], [dict(PPL, context=2)],
+                   [{k: v for k, v in DECODE.items() if k != "tokens"}])
+        with patch.object(plan, "lookup_package") as lookup, patch.object(plan, "resolve_vulkan") as resolve:
+            for data in invalid:
+                with self.subTest(request=str(data)[:150]), self.assertRaises(ValueError):
+                    plan.plan(data)
+            lookup.assert_not_called()
+            resolve.assert_not_called()
+        self.assertEqual(len(plan.requests_from([DECODE] * 256, CATALOG)), 256)
+
+    def test_recipe_changes_key_and_cold_hrx_needs_only_model(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "scripts").mkdir()
+            (root / "catalog.json").write_text(json.dumps(CATALOG))
+            for name in plan.RECIPE_FILES["hrx"]:
+                (root / "scripts" / name).write_text(name)
+            with patch.object(plan, "ROOT", root), patch.object(plan, "lookup_package", return_value=None):
+                first = plan.plan([DECODE])
+                (root / "scripts/build_llama_hrx.sh").write_text("new build")
+                second = plan.plan([DECODE])
+        key, = first["packages"]
+        self.assertNotIn(key, second["packages"])
+        self.assertEqual(first["assets"], {"tinystories": CATALOG["tinystories"]})
+        step = first["steps"][0]
+        self.assertEqual((step["script"], step["args"]),
+                         ("scripts/prepare_hrx.py", ["--sha", HRX, "--output", f"artifacts/{key}"]))
+
+    def test_release_pointer_and_annotated_tag_resolve_to_actual_binary_commit(self):
+        pointer = b"b123\n"
+        marker = {"id": 59, "name": "nightly-tag.txt", "digest": "sha256:" + hashlib.sha256(pointer).hexdigest()}
+        annotated = "5" * 40
+        prefix = plan.UPSTREAM_API
+        api = {
+            f"{prefix}/releases/latest": published("v1", [marker]),
+            f"{prefix}/git/ref/tags/v1": {"object": {"type": "tag", "sha": annotated}},
+            f"{prefix}/git/tags/{annotated}": {"object": {"type": "commit", "sha": STABLE}},
+            f"{prefix}/releases/tags/b123": published("b123", [release_asset("b123")]),
+            f"{prefix}/git/ref/tags/b123": {"object": {"type": "commit", "sha": BINARY}},
+        }
+        with (patch.object(plan, "api", side_effect=api.__getitem__),
+              patch.object(plan.subprocess, "check_output", return_value=pointer) as download):
+            sha, release = plan.resolve_vulkan()
+            self.assertEqual((sha, release["tag"], release["stable_tag"], release["stable_sha"]),
+                             (BINARY, "b123", "v1", STABLE))
+            self.assertEqual(release["digest"], ASSET_DIGEST)
+            self.assertTrue(download.call_args.args[0][-1].endswith("/releases/assets/59"))
+            download.return_value = b"b456\n"
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                plan.resolve_vulkan()
+
+    def test_direct_stable_asset_requires_exact_platform_url_and_digest(self):
+        asset = release_asset("v1")
+        response = published("v1", [asset])
+        with patch.object(plan, "api", return_value=response), patch.object(plan, "tag_commit", return_value=STABLE):
+            self.assertEqual(plan.resolve_vulkan()[1]["tag"], "v1")
+            for field, value in (("name", "llama-v1-bin-ubuntu-vulkan-arm64.tar.gz"),
+                                 ("digest", None), ("browser_download_url", "https://example.org/binary")):
+                with self.subTest(field=field), patch.dict(asset, {field: value}), self.assertRaises(ValueError):
+                    plan.resolve_vulkan()
+
+
+if __name__ == "__main__":
+    unittest.main()

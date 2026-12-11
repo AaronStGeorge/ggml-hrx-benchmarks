@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
 """Stage an offline job and snapshot the executor's completed records on Dogwood.
 
 The job sees a read-only copy of its inputs. Scratch and intermediate results
@@ -22,19 +24,60 @@ import sys
 import tarfile
 import time
 
-# The workflow invokes this trusted entry point with python3 -I.
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
-from run_dogwood_hrx_smoke import (
-    CACHE_ROOT, CONTAINER_LABEL, LOOM_CONTAINER_LABEL, RUNNER_NAME,
-    gpu_options, list_container_names,
-)
-
+RUNNER_NAME = "dogwood-hrx-benchmarks"
+CACHE_ROOT = Path("/srv/loom-models/cache")
+KFD_NODES = Path("/sys/class/kfd/kfd/topology/nodes")
+KFD_DEVICE = Path("/dev/kfd")
+DRM_DEVICES = Path("/dev/dri")
+DRM_SYSFS = Path("/sys/class/drm")
+CONTAINER_LABEL = "ggml-staging.dogwood-attempt"
+LOOM_CONTAINER_LABEL = "hrx-systems-test.output"
 IMAGE = "sha256:525aac78c27f981f315e36f4c81954b129a7df5af959cbcbd897c8f45608a92b"
 EXECUTION_SECONDS = 600
 CREATE_SECONDS = 30
 LATE_CREATE_SECONDS = 20
 MAX_RECORD_BYTES = 8 * 1024**2
+
+
+def gpu_options() -> list[str]:
+    render_nodes = list(DRM_DEVICES.glob("renderD*"))
+    gpu_nodes = [
+        node for node in KFD_NODES.glob("[0-9]*")
+        if int((node / "gpu_id").read_text()) > 0
+    ]
+    if len(render_nodes) != 1 or len(gpu_nodes) != 1:
+        raise RuntimeError("Expected exactly one render node and one KFD GPU on Dogwood")
+
+    # Match the KFD GPU to the sole render device before exposing it as HRX0.
+    render = render_nodes[0]
+    uevent = (DRM_SYSFS / render.name / "device/uevent").read_text()
+    properties = dict(
+        line.split(maxsplit=1) for line in (gpu_nodes[0] / "properties").read_text().splitlines()
+    )
+    if (
+        "DRIVER=amdgpu" not in uevent.splitlines()
+        or properties.get("gfx_target_version") != "110501"
+        or render.name != f"renderD{properties.get('drm_render_minor')}"
+    ):
+        raise RuntimeError(f"Expected {render} to match the gfx1151 AMD KFD GPU")
+
+    devices = (KFD_DEVICE, render)
+    options = []
+    for device in devices:
+        if not device.is_char_device() or not os.access(device, os.R_OK | os.W_OK):
+            raise PermissionError(f"Runner needs read/write access to {device}")
+        options.extend(["--device", str(device)])
+    for gid in sorted({device.stat().st_gid for device in devices}):
+        options.extend(["--group-add", str(gid)])
+    logging.info("Selected gfx1151 GPU at %s", render)
+    return options
+
+
+def list_container_names(filter_expression: str) -> list[str]:
+    return subprocess.check_output([
+        "docker", "container", "ls", "--all", "--filter", filter_expression, "--format", "{{.Names}}",
+    ], text=True, timeout=10).splitlines()
 
 
 def attempt_path():

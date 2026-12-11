@@ -12,7 +12,7 @@ import tarfile
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import dogwood
 
@@ -20,6 +20,60 @@ import dogwood
 SHA = "a" * 40
 CID = "b" * 64
 KEY = "pkg-abcd"
+
+
+class GpuPolicyTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        nodes, devices, drm = root / "nodes", root / "dri", root / "drm"
+        for index in ("0", "1"):
+            node = nodes / index
+            node.mkdir(parents=True)
+            (node / "gpu_id").write_text(index)
+        self.properties = nodes / "1/properties"
+        self.properties.write_text("gfx_target_version 110501\ndrm_render_minor 128\n")
+        devices.mkdir()
+        self.render = devices / "renderD128"
+        self.render.symlink_to("/dev/null")
+        self.kfd = root / "kfd"
+        self.kfd.symlink_to("/dev/null")
+        self.uevent = drm / "renderD128/device/uevent"
+        self.uevent.parent.mkdir(parents=True)
+        self.uevent.write_text("DRIVER=amdgpu\n")
+        self.enterContext(patch.multiple(dogwood, KFD_NODES=nodes, KFD_DEVICE=self.kfd,
+                                         DRM_DEVICES=devices, DRM_SYSFS=drm))
+
+    def test_matching_gfx1151_exposes_only_its_devices_and_groups(self):
+        options = dogwood.gpu_options()
+        self.assertEqual(options, ["--device", str(self.kfd), "--device", str(self.render),
+                                   "--group-add", str(self.render.stat().st_gid)])
+
+    def test_ambiguous_topology_is_refused(self):
+        extra = self.render.with_name("renderD129")
+        extra.touch()
+        with self.assertRaisesRegex(RuntimeError, "exactly one"):
+            dogwood.gpu_options()
+        extra.unlink()
+        (dogwood.KFD_NODES / "0/gpu_id").write_text("2")
+        with self.assertRaisesRegex(RuntimeError, "exactly one"):
+            dogwood.gpu_options()
+
+    def test_driver_architecture_and_render_minor_must_match(self):
+        for driver, gfx, minor in [("i915", "110501", "128"), ("amdgpu", "120001", "128"),
+                                   ("amdgpu", "110501", "129")]:
+            with self.subTest(driver=driver, gfx=gfx, minor=minor):
+                self.uevent.write_text(f"DRIVER={driver}\n")
+                self.properties.write_text(f"gfx_target_version {gfx}\ndrm_render_minor {minor}\n")
+                with self.assertRaisesRegex(RuntimeError, "gfx1151"):
+                    dogwood.gpu_options()
+
+    def test_devices_must_be_accessible_character_devices(self):
+        with patch.object(dogwood.os, "access", return_value=False), self.assertRaises(PermissionError):
+            dogwood.gpu_options()
+        self.render.unlink()
+        self.render.touch()
+        with self.assertRaises(PermissionError):
+            dogwood.gpu_options()
 
 
 class DogwoodTests(unittest.TestCase):
@@ -213,6 +267,19 @@ class DogwoodTests(unittest.TestCase):
         remove.assert_called_once_with(["docker", "container", "rm", "--force", CID], check=True, timeout=15,
                                        stdout=sys.stderr)
         self.assertFalse((self.attempt / "container-requested").exists())
+
+    def test_existing_benchmark_or_loom_container_blocks_create(self):
+        queries = [
+            call(["docker", "container", "ls", "--all", "--filter", f"label={label}", "--format", "{{.Names}}"],
+                 text=True, timeout=10)
+            for label in ("ggml-staging.dogwood-attempt", "hrx-systems-test.output")
+        ]
+        for occupied in [("other-job\n", ""), ("", "other-job\n")]:
+            with self.subTest(occupied=occupied), patch.object(subprocess, "check_output", side_effect=occupied) as cli:
+                with self.assertRaisesRegex(RuntimeError, "already occupied: other-job"):
+                    dogwood.launch(self.attempt, [], deque(), self.attempt)
+                self.assertEqual(cli.call_args_list, queries)
+                self.assertFalse((self.attempt / "container-requested").exists())
 
     def test_unowned_container_never_removed(self):
         (self.attempt / "container-requested").write_text(CID)

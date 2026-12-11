@@ -140,7 +140,7 @@ jobs:
     runs-on: [self-hosted, Linux, X64, dogwood-hrx-benchmarks]
     timeout-minutes: 25
     concurrency:
-      group: dogwood-hrx-smoke
+      group: dogwood-hrx-benchmarks
       cancel-in-progress: false
     env:
       ATTEMPT: dogwood-benchmark-${{ github.run_id }}-${{ github.run_attempt }}

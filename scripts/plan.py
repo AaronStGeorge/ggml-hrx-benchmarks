@@ -8,8 +8,8 @@ import re
 import subprocess
 import sys
 
+from package_hrx import HRX_VERIFY_IMAGE
 from restore_package import GH_API, UPSTREAM, api, lookup_package, sha256
-from run_dogwood_hrx_smoke import IMAGE as HRX_VERIFY_IMAGE
 
 
 ROOT = Path(__file__).resolve().parents[1]

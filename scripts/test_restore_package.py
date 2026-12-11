@@ -25,7 +25,7 @@ def artifact(body=b"", **overrides):
 
 class CacheTests(unittest.TestCase):
     def test_required_producer(self):
-        for override, expected in [({}, True), ({"path": ".github/workflows/compare.yml"}, False),
+        for override, expected in [({}, True), ({"path": ".github/workflows/other.yml"}, False),
                                    ({"event": "pull_request"}, False), ({"head_branch": "other"}, False),
                                    ({"head_repository": {"full_name": "someone/fork"}}, False),
                                    ({"head_repository": None}, False),

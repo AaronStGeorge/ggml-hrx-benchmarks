@@ -14,7 +14,7 @@ import time
 import unittest
 from unittest.mock import call, patch
 
-import dogwood
+from ci_scripts.execute.dogwood_runner import dogwood
 
 
 SHA = "a" * 40
@@ -243,18 +243,23 @@ class DogwoodTests(unittest.TestCase):
     def test_container_policy_and_single_executor_invocation(self):
         job = self.attempt / "job"
         command = dogwood.create_command(self.attempt, job, ["--device", "/dev/dri/renderD128"])
-        self.assertEqual(command.count("/app/scripts/execute.py"), 1)
+        executor = "ci_scripts/execute/execute.py"
+        self.assertEqual(command[command.index(dogwood.IMAGE) + 1:], [
+            "-I", f"/app/{executor}", "--runner", "dogwood", "--plan", "/job/plan.json",
+        ])
         self.assertEqual(command[command.index("--network") + 1], "none")
         self.assertEqual(command[command.index("--cap-drop") + 1], "ALL")
         self.assertIn("--read-only", command)
         self.assertIn("--pull=never", command)
         self.assertIn("no-new-privileges", command)
         self.assertIn("ROCR_VISIBLE_DEVICES=0", command)
-        self.assertIn(dogwood.IMAGE, command)
         mounts = [command[i + 1] for i, arg in enumerate(command) if arg == "--mount"]
-        self.assertEqual(len(mounts), 3)
-        self.assertTrue(all(mount.endswith(",readonly") for mount in mounts))
-        self.assertIn(f"type=bind,src={job},dst=/job,readonly", mounts)
+        root = Path(__file__).resolve().parents[1]
+        self.assertCountEqual(mounts, [
+            f"type=bind,src={job},dst=/job,readonly",
+            f"type=bind,src={root / 'benchmarks'},dst=/app/benchmarks,readonly",
+            f"type=bind,src={root / executor},dst=/app/{executor},readonly",
+        ])
         self.assertFalse(any("docker.sock" in arg for arg in command))
 
     def test_late_creation_removed_by_owned_immutable_id(self):

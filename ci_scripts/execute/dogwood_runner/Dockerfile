@@ -1,5 +1,5 @@
 # Build on an amd64 Docker host from the repository root. No GPU is needed.
-# docker buildx build --platform linux/amd64 --provenance=false --load -t dogwood-benchmark-runtime:trixie - < scripts/Dockerfile.dogwood
+# docker buildx build --platform linux/amd64 --provenance=false --load -t dogwood-benchmark-runtime:trixie - < ci_scripts/execute/dogwood_runner/Dockerfile
 # Inspect the image ID and update IMAGE in dogwood.py when provisioning a new
 # runtime. To preload that exact build elsewhere, use docker save / docker load.
 FROM docker.io/library/python@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b

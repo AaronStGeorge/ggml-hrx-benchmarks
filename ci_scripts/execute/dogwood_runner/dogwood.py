@@ -24,7 +24,7 @@ import sys
 import tarfile
 import time
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 RUNNER_NAME = "dogwood-hrx-benchmarks"
 CACHE_ROOT = Path("/srv/loom-models/cache")
 KFD_NODES = Path("/sys/class/kfd/kfd/topology/nodes")
@@ -192,6 +192,7 @@ def stage_job(attempt, job):
 def create_command(attempt, job, devices):
     uid, gid = os.getuid(), os.getgid()
     tmpfs = f"rw,nosuid,nodev,uid={uid},gid={gid},mode=0700"
+    executor = "ci_scripts/execute/execute.py"
     return [
         "docker", "container", "create", "--pull=never", "--name", attempt.name,
         "--label", f"{CONTAINER_LABEL}={attempt.name}", "--platform", "linux/amd64",
@@ -203,9 +204,9 @@ def create_command(attempt, job, devices):
         *devices, "--tmpfs", f"/tmp:{tmpfs},size=1g", "--tmpfs", f"/job/results:{tmpfs},noexec,size=256m",
         "--mount", f"type=bind,src={job},dst=/job,readonly",
         "--mount", f"type=bind,src={ROOT / 'benchmarks'},dst=/app/benchmarks,readonly",
-        "--mount", f"type=bind,src={ROOT / 'scripts/execute.py'},dst=/app/scripts/execute.py,readonly",
+        "--mount", f"type=bind,src={ROOT / executor},dst=/app/{executor},readonly",
         "--workdir", "/job", "--entrypoint", "/usr/local/bin/python3", IMAGE,
-        "-I", "/app/scripts/execute.py", "--runner", "dogwood", "--plan", "/job/plan.json",
+        "-I", f"/app/{executor}", "--runner", "dogwood", "--plan", "/job/plan.json",
     ]
 
 

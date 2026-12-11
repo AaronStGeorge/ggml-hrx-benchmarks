@@ -5,7 +5,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-import package_hrx as package
+from ci_scripts.execute.prepare import package_hrx as package
 
 
 class PackageTests(unittest.TestCase):

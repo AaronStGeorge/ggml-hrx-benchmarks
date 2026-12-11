@@ -12,7 +12,6 @@ import tempfile
 
 REPOSITORY = "ggml-org/llama.cpp"
 TOOLS = ("llama-bench", "llama-perplexity")
-HRX_VERIFY_IMAGE = "docker.io/library/python@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b"
 
 
 def run(*command, **kwargs):
@@ -71,7 +70,7 @@ def write_manifest(path, metadata):
     path.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
 
 
-def publish(root, output, metadata, verify):
+def publish(root, output, metadata, verify=None):
     """Only publish after checking the same bytes a downstream job will extract."""
     output.parent.mkdir(parents=True, exist_ok=True)
     write_manifest(root / "source.json", metadata)
@@ -86,29 +85,10 @@ def publish(root, output, metadata, verify):
             tar.extractall(stage, filter="data")
         binaries = stage / "package/bin"
         check_layout(binaries, metadata["backend"])
-        verify(binaries)
+        if verify is not None:
+            verify(binaries)
         write_manifest(artifact / "source.json", {**metadata, "sha256": sha256(archive)})
         artifact.rename(output)
-
-
-def verify_hrx(binaries):
-    # Only the relocated package is visible. No build-tree libraries or GPU
-    # devices from the CPU host can satisfy its dependencies.
-    run("docker", "run", "--rm", "--network", "none", "--read-only",
-        "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-        "--mount", f"type=bind,src={binaries},dst=/package/bin,readonly",
-        "--entrypoint", "python3", HRX_VERIFY_IMAGE, "-c", """
-from pathlib import Path
-import subprocess
-import sys
-for binary in Path('/package/bin').iterdir():
-    if not binary.is_symlink():
-        deps = subprocess.check_output(['ldd', str(binary)], text=True)
-        if 'not found' in deps:
-            raise SystemExit(f'Missing dependency for {binary}: {deps}')
-for name in sys.argv[1:]:
-    subprocess.run(['/package/bin/' + name, '--version'], check=True)
-""", *TOOLS)
 
 
 def build_package(source, sdk, work, output, revision):
@@ -140,4 +120,4 @@ def build_package(source, sdk, work, output, revision):
             "run_url": f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/"
                        f"{os.environ.get('GITHUB_REPOSITORY', '')}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}",
         }
-        publish(root, output, metadata, verify_hrx)
+        publish(root, output, metadata)

@@ -1,4 +1,4 @@
-"""Resolve and restore packages uploaded by the main-branch benchmark workflow.
+"""Verify and restore the exact upload selected for a benchmark package.
 
 An artifact name identifies a recipe. Its immutable GitHub ID identifies the
 particular upload selected by the plan, even if another run builds the same recipe.
@@ -13,7 +13,6 @@ import re
 import shutil
 import subprocess
 import tempfile
-from urllib.parse import urlencode
 import zipfile
 
 
@@ -42,20 +41,6 @@ def trusted_run(run_id):
 def usable_artifact(item, key):
     return (item["name"] == key and not item["expired"]
             and re.fullmatch(r"sha256:[0-9a-f]{64}", item.get("digest") or "") is not None)
-
-
-def lookup_package(key):
-    page = 1
-    while True:
-        query = urlencode({"name": key, "per_page": 100, "page": page})
-        items = api(f"repos/{REPO}/actions/artifacts?{query}")["artifacts"]
-        for item in items:
-            run_id = (item.get("workflow_run") or {}).get("id")
-            if run_id and usable_artifact(item, key) and trusted_run(run_id):
-                return {"id": item["id"], "run_id": run_id}
-        if len(items) < 100:
-            return None
-        page += 1
 
 
 def sha256(path):

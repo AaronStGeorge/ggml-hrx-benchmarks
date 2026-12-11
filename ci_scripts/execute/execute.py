@@ -13,17 +13,20 @@ import subprocess
 import sys
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT_DIRS = {"github": Path("ci_scripts/execute/prepare"), "dogwood": Path("benchmarks")}
 
 
 def script_path(name, runner):
-    directory = "benchmarks" if runner == "dogwood" else "scripts"
+    directory = SCRIPT_DIRS[runner]
     path = Path(name)
-    if path.parts[:1] != (directory,) or len(path.parts) != 2 or path.suffix != ".py":
+    if path.parent != directory or path.suffix != ".py":
         raise ValueError(f"Expected a checked-in Python script under {directory}/: {name}")
     script = (ROOT / path).resolve(strict=True)
     if script.parent != ROOT / directory:
         raise ValueError(f"Script resolves outside {directory}/: {name}")
+    if not script.is_file() or script.suffix != ".py":
+        raise ValueError(f"Expected a Python file: {name}")
     return script
 
 
@@ -54,7 +57,7 @@ def execute(plan, runner, step_id=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--plan", required=True, type=Path)
-    parser.add_argument("--runner", required=True, choices=("github", "dogwood"))
+    parser.add_argument("--runner", required=True, choices=SCRIPT_DIRS)
     parser.add_argument("--step", help="Execute one selected step, e.g. one package in the hosted matrix")
     args = parser.parse_args()
     execute(json.loads(args.plan.read_text()), args.runner, args.step)

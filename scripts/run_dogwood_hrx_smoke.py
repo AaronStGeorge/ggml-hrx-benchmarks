@@ -129,6 +129,11 @@ def validate_measurement(results: Path) -> None:
     logging.info("pp128 on HRX0: %.2f tokens/s with GPU offload", throughput)
 
 
+def pp128_command(binary, model):
+    return [str(binary), "--offline", "-m", str(model), "-dev", "HRX0", "-ngl", "99",
+            "-p", "128", "-n", "0", "-d", "0", "-r", "1", "-o", "json", "-v"]
+
+
 def run_smoke(attempt: Path, results: Path) -> None:
     observed_runner = os.environ.get("RUNNER_NAME")
     if observed_runner != RUNNER_NAME or os.getuid() == 0:
@@ -170,9 +175,7 @@ def run_smoke(attempt: Path, results: Path) -> None:
         "--mount", f"type=bind,src={attempt / 'package'},dst=/package,readonly",
         "--mount", f"type=bind,src={model},dst={model_mount},readonly",
         "--mount", f"type=bind,src={scratch},dst=/run", "--workdir", "/run",
-        IMAGE, "/package/bin/llama-bench", "--offline", "-m", model_mount,
-        "-dev", "HRX0", "-ngl", "99", "-p", "128", "-n", "0", "-d", "0",
-        "-r", "1", "-o", "json", "-v",
+        IMAGE, *pp128_command("/package/bin/llama-bench", model_mount),
     ]
     occupied = [
         *list_container_names(f"label={CONTAINER_LABEL}"),

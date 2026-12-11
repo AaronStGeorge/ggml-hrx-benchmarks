@@ -1,0 +1,203 @@
+name: Compare HRX benchmarks
+on:
+  workflow_dispatch:
+    inputs:
+      base_sha:
+        description: Baseline upstream llama.cpp SHA or master
+        required: true
+        type: string
+      candidate_sha:
+        description: Candidate upstream llama.cpp SHA or master
+        required: true
+        type: string
+      model:
+        description: Model to benchmark
+        type: choice
+        options: [tinystories]
+        default: tinystories
+      fresh:
+        description: Collect new samples for both revisions
+        type: boolean
+        default: false
+      plan_only:
+        description: Publish the plan and finish
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  plan:
+    if: github.repository == 'AaronStGeorge/ggml-hrx-benchmarks' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      builds: ${{ steps.plan.outputs.builds }}
+      downloads: ${{ steps.plan.outputs.downloads }}
+      gpu: ${{ steps.plan.outputs.gpu }}
+      hit: ${{ steps.plan.outputs.hit }}
+      report_name: ${{ steps.plan.outputs.report_name }}
+      plan_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - name: Checkout benchmark repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Snakemake on the planner
+        run: |
+          python3 -m venv "$RUNNER_TEMP/snake"
+          "$RUNNER_TEMP/snake/bin/pip" install 'snakemake==9.16.3'
+      - name: Resolve revisions and look up trusted artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ inputs.base_sha }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          MODEL: ${{ inputs.model }}
+          FRESH: ${{ inputs.fresh }}
+        run: python3 scripts/compare_plan.py inventory "$RUNNER_TEMP/inventory.json"
+      - name: Make comparison plan
+        id: plan
+        run: |
+          "$RUNNER_TEMP/snake/bin/snakemake" --snakefile "$PWD/Snakefile" --directory "$RUNNER_TEMP/planning" --cores 1 --configfile "$RUNNER_TEMP/inventory.json" -- plan.json
+          python3 scripts/compare_plan.py publish "$RUNNER_TEMP/planning/plan.json"
+      - name: Upload inspectable plan
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: plan-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/planning/plan.json
+          if-no-files-found: error
+
+  build:
+    needs: plan
+    if: "!inputs.plan_only && needs.plan.outputs.builds != '[]'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.builds) }}
+    steps:
+      - name: Checkout benchmark repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Checkout requested llama.cpp revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ggml-org/llama.cpp
+          ref: ${{ matrix.sha }}
+          path: llama.cpp
+          persist-credentials: false
+
+      - name: Test package selection and launcher
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build python3-venv
+
+      - name: Restore HRX SDK
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/hrx-sdk
+          key: hrx-sdk-v0.2.0-ubuntu-24.04-x64-release-v1
+
+      - name: Pull benchmark verification image
+        run: |
+          docker pull "$(python3 -c 'import sys; sys.path.insert(0, "scripts"); from run_dogwood_hrx_smoke import IMAGE; print(IMAGE)')"
+
+      - name: Build and verify package
+        env:
+          LLAMA_SHA: ${{ matrix.sha }}
+        run: |
+          python3 scripts/package_hrx.py --source llama.cpp --sha "$LLAMA_SHA" --sdk "$RUNNER_TEMP/hrx-sdk" --work "$RUNNER_TEMP/hrx-build" --output "$RUNNER_TEMP/package-inputs"
+
+      - name: Upload verified package for this run
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.name }}
+          path: ${{ runner.temp }}/package-inputs/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  execute:
+    needs: [plan, build]
+    if: >-
+      always() && !cancelled() && !inputs.plan_only && needs.plan.result == 'success' &&
+      needs.plan.outputs.hit == 'false' && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    runs-on: ${{ fromJSON(needs.plan.outputs.gpu == 'true' && '["self-hosted","Linux","X64","dogwood-hrx-benchmarks"]' || '["ubuntu-24.04"]') }}
+    concurrency:
+      group: ${{ needs.plan.outputs.gpu == 'true' && 'dogwood-hrx-smoke' || github.run_id }}
+      cancel-in-progress: false
+    timeout-minutes: 15
+    env:
+      ATTEMPT: dogwood-compare-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Checkout benchmark repository
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download plan
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.plan.outputs.plan_id }}
+          path: ${{ runner.temp }}/${{ env.ATTEMPT }}
+      - name: Stage input 1
+        if: needs.plan.outputs.downloads != '[]' && fromJSON(needs.plan.outputs.downloads)[0].artifact.name != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ fromJSON(needs.plan.outputs.downloads)[0].artifact.run_id }}
+          artifact-ids: ${{ fromJSON(needs.plan.outputs.downloads)[0].artifact.id || '' }}
+          name: ${{ !fromJSON(needs.plan.outputs.downloads)[0].artifact.id && fromJSON(needs.plan.outputs.downloads)[0].artifact.name || '' }}
+          path: ${{ runner.temp }}/${{ env.ATTEMPT }}/slot-0
+      - name: Stage input 2
+        if: needs.plan.outputs.downloads != '[]' && fromJSON(needs.plan.outputs.downloads)[1].artifact.name != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ fromJSON(needs.plan.outputs.downloads)[1].artifact.run_id }}
+          artifact-ids: ${{ fromJSON(needs.plan.outputs.downloads)[1].artifact.id || '' }}
+          name: ${{ !fromJSON(needs.plan.outputs.downloads)[1].artifact.id && fromJSON(needs.plan.outputs.downloads)[1].artifact.name || '' }}
+          path: ${{ runner.temp }}/${{ env.ATTEMPT }}/slot-1
+      - name: Execute ordered steps
+        run: python3 scripts/execute_compare.py
+      - name: Check completed measurement 1
+        id: sample0
+        if: always() && fromJSON(needs.plan.outputs.downloads)[0].op == 'measure'
+        run: |
+          if test -f "$RUNNER_TEMP/$ATTEMPT/result-0/record.json"; then echo 'ready=true' >> "$GITHUB_OUTPUT"; fi
+      - name: Save measurement 1
+        if: always() && fromJSON(needs.plan.outputs.downloads)[0].op == 'measure' && steps.sample0.outputs.ready == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ fromJSON(needs.plan.outputs.downloads)[0].sample_name }}
+          path: ${{ runner.temp }}/${{ env.ATTEMPT }}/result-0/
+          if-no-files-found: error
+      - name: Check completed measurement 2
+        id: sample1
+        if: always() && fromJSON(needs.plan.outputs.downloads)[1].op == 'measure'
+        run: |
+          if test -f "$RUNNER_TEMP/$ATTEMPT/result-1/record.json"; then echo 'ready=true' >> "$GITHUB_OUTPUT"; fi
+      - name: Save measurement 2
+        if: always() && fromJSON(needs.plan.outputs.downloads)[1].op == 'measure' && steps.sample1.outputs.ready == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ fromJSON(needs.plan.outputs.downloads)[1].sample_name }}
+          path: ${{ runner.temp }}/${{ env.ATTEMPT }}/result-1/
+          if-no-files-found: error
+      - name: Publish comparison
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.plan.outputs.report_name }}
+          path: ${{ runner.temp }}/${{ env.ATTEMPT }}/compare_*.json
+          if-no-files-found: error
+      - name: Confirm teardown and remove attempt
+        if: always() && steps.checkout.outcome == 'success'
+        run: python3 scripts/execute_compare.py --cleanup

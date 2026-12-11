@@ -29,12 +29,20 @@ def api(path):
 @functools.lru_cache(maxsize=256)
 def trusted_run(run_id):
     run = api(f"repos/{REPO}/actions/runs/{run_id}")
-    return (
-        run["path"] == WORKFLOW
-        and run["event"] == "workflow_dispatch"
-        and run["head_branch"] == "main"
-        and (run["head_repository"] or {}).get("full_name") == REPO
-        and run["repository"]["full_name"] == REPO
+    if (run["event"] != "workflow_dispatch" or run["head_branch"] != "main"
+            or (run["head_repository"] or {}).get("full_name") != REPO
+            or run["repository"]["full_name"] != REPO):
+        return False
+    if run["path"] == WORKFLOW:
+        return True
+
+    # GitHub records a local workflow call under the caller's run, pinned to its commit.
+    head_sha = run["head_sha"]
+    return any(
+        workflow["path"] == f"{REPO}/{WORKFLOW}@{head_sha}"
+        and workflow["sha"] == head_sha
+        and workflow.get("ref") == "refs/heads/main"
+        for workflow in run.get("referenced_workflows", [])
     )
 
 

@@ -31,10 +31,11 @@ def published(tag, assets):
 
 
 class PlanTests(unittest.TestCase):
-    def test_mixed_requests_keep_order_and_duplicate(self):
+    def test_mixed_requests_emit_each_output_once_in_first_request_order(self):
         release = {"tag": "b123", "stable_tag": "v1", "stable_sha": STABLE,
                    "url": release_asset("b123")["browser_download_url"], "digest": ASSET_DIGEST}
-        requests = [DECODE, PPL, dict(DECODE, target="vulkan"), dict(PPL, target=HRX, chunks=4), DECODE]
+        distinct = [DECODE, PPL, dict(DECODE, target="vulkan"), dict(PPL, target=HRX, chunks=4)]
+        requests = [DECODE, PPL, DECODE, *distinct[2:], PPL]
         hit = {"id": 56, "run_id": 19}
         with (patch.object(plan, "recipe", return_value={"producer": "hash"}),
               patch.object(plan, "resolve_vulkan", return_value=(BINARY, release)) as resolve,
@@ -48,7 +49,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(result["packages"][vulkan],
                          {"backend": "vulkan", "source_sha": BINARY, "artifact": None, "release": release})
         steps = result["steps"]
-        self.assertEqual([s["runner"] for s in steps], ["github"] * 2 + ["dogwood"] * 5)
+        self.assertEqual([s["runner"] for s in steps], ["github"] * 2 + ["dogwood"] * len(distinct))
         self.assertEqual([s["script"] for s in steps[:2]], [
             "ci_scripts/execute/prepare/restore_package.py", "ci_scripts/execute/prepare/fetch_vulkan.py",
         ])
@@ -56,7 +57,7 @@ class PlanTests(unittest.TestCase):
         self.assertIn("56", steps[0]["args"])
         self.assertIn("19", steps[0]["args"])
         self.assertIn(ASSET_DIGEST, steps[1]["args"])
-        for index, (request, step) in enumerate(zip(requests, steps[2:], strict=True), 1):
+        for index, (request, step) in enumerate(zip(distinct, steps[2:], strict=True), 1):
             output = f"results/run-{index:04}.json"
             self.assertEqual((step["id"], step["output"]), (f"run-{index:04}", output))
             self.assertEqual(step["script"], f"benchmarks/{request['benchmark']}.py")
@@ -71,6 +72,21 @@ class PlanTests(unittest.TestCase):
             if request["benchmark"] == "perplexity":
                 self.assertEqual((args["--context"], args["--corpus"], args["--chunks"]),
                                  ("256", "data/wiki-test", str(request.get("chunks", 1))))
+
+    def test_normalized_settings_define_outputs_within_each_dispatch(self):
+        request = dict(PPL, target="ab" * 20)
+        equivalent = dict(reversed(dict(request, chunks=1, target=request["target"].upper()).items()))
+        requests = [request, equivalent, dict(request, chunks=2)]
+        # The second dispatch can restore the package and still schedules both measurements.
+        with patch.object(plan, "lookup_package", side_effect=[None, {"id": 56, "run_id": 19}]):
+            cold = plan.plan(requests)
+            warm = plan.plan(requests)
+        for result in (cold, warm):
+            package, first, second = result["steps"]
+            self.assertEqual(package["runner"], "github")
+            for step, run_id, chunks in ((first, "run-0001", "1"), (second, "run-0002", "2")):
+                self.assertEqual((step["runner"], step["output"]), ("dogwood", f"results/{run_id}.json"))
+                self.assertEqual(step["args"][step["args"].index("--chunks") + 1], chunks)
 
     def test_third_benchmark_needs_only_a_registry_entry_to_plan(self):
         prefill = plan.Benchmark(

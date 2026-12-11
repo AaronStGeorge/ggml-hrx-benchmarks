@@ -6,9 +6,9 @@ revision, they share one package and produce two separate results.
 
 | Phase | Reads | Produces |
 | --- | --- | --- |
-| **Planning** · GitHub CPU | An ordered request list, the [model and corpus catalog](catalog.json), and available packages | [The planner](ci_scripts/plan/plan.py) writes `plan.json`. Its rules resolve shared dependencies once and keep a measurement step for every request, including duplicates. |
+| **Planning** · GitHub CPU | An ordered request list, the [model and corpus catalog](catalog.json), and available packages | [The planner](ci_scripts/plan/plan.py) writes `plan.json`. Requests with the same benchmark, target, data, and settings share one measurement step. Each package is prepared once. |
 | **Preparation** · GitHub CPU | Plan steps to build an HRX commit, download a Vulkan release, or restore a cached package | [Package producers](ci_scripts/execute/prepare/) supply the binaries, libraries, and source manifest. [Staging](ci_scripts/execute/prepare/workflow_stage.py) bundles the packages, requested corpus, and plan for Dogwood. The model is already in Dogwood’s shared cache. |
-| **Benchmarking** · Dogwood GPU | The same plan, prepared packages, and verified data files | The [Dogwood runner](ci_scripts/execute/dogwood_runner/dogwood.py) starts one offline container for the run. The [executor](ci_scripts/execute/execute.py) calls the benchmark scripts in request order. Each completed request produces one fresh, versioned JSON measurement. |
+| **Benchmarking** · Dogwood GPU | The same plan, prepared packages, and verified data files | The [Dogwood runner](ci_scripts/execute/dogwood_runner/dogwood.py) starts one offline container for the run. The [executor](ci_scripts/execute/execute.py) runs each measurement in order of first request and writes one versioned JSON result for it. |
 
 The [workflow](.github/workflows/benchmarks.yml) uses **GitHub Actions artifacts**
 to store and transfer these files. It can reuse a matching **package** for seven

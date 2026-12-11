@@ -1,4 +1,4 @@
-"""Plan package preparation on GitHub and one fresh Dogwood measurement per request."""
+"""Plan package preparation on GitHub and one Dogwood measurement per distinct request."""
 
 import argparse
 from collections import deque
@@ -91,7 +91,8 @@ class Benchmark:
             return {"id": run_id, "runner": "dogwood", "script": f"benchmarks/{request['benchmark']}.py",
                     "args": [*args, "--output", output], "output": output}
 
-        return Rule(("result", run_id), (("package", request["target"]), *assets), emit)
+        output = ("result", json.dumps(request, sort_keys=True))
+        return Rule(output, (("package", request["target"]), *assets), emit)
 
 
 BENCHMARKS = {
@@ -243,9 +244,10 @@ def plan(data):
     catalog = json.loads((ROOT / "catalog.json").read_text())
     requests = requests_from(data, catalog)
     rules = {}
-    for index, request in enumerate(requests, 1):
-        rule = BENCHMARKS[request["benchmark"]].rule(f"run-{index:04d}", request)
-        rules[rule.output] = rule
+    for request in requests:
+        run_id = f"run-{len(rules) + 1:04d}"
+        rule = BENCHMARKS[request["benchmark"]].rule(run_id, request)
+        rules.setdefault(rule.output, rule)
 
     results = list(rules)
     pending = deque(results)

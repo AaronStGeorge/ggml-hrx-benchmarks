@@ -1,4 +1,4 @@
-"""Use immutable artifact metadata and ZIP fixtures to exercise package selection and restore."""
+"""Exercise package restore with immutable artifact metadata and ZIP fixtures."""
 
 import hashlib
 import io
@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-import restore_package as cache
+from ci_scripts.execute.prepare import restore_package as cache
 
 
 KEY = "pkg-" + "a" * 64
@@ -34,17 +34,6 @@ class CacheTests(unittest.TestCase):
                 cache.trusted_run.cache_clear()
                 self.assertIs(cache.trusted_run(31), expected)
         self.addCleanup(cache.trusted_run.cache_clear)
-
-    def test_only_exact_unexpired_trusted_upload_on_later_page(self):
-        ignored = [artifact(expired=True), artifact(name="run-0001"), artifact(digest=None),
-                   artifact(workflow_run=None), artifact(workflow_run={"id": 51})]
-        with (patch.object(cache, "api", side_effect=[{"artifacts": ignored * 20},
-                                                    {"artifacts": [artifact()]}]) as api,
-              patch.object(cache, "trusted_run", side_effect=lambda run_id: run_id == 31)):
-            self.assertEqual(cache.lookup_package(KEY), {"id": 23, "run_id": 31})
-            self.assertTrue(api.call_args.args[0].endswith("page=2"))
-        with patch.object(cache, "api", return_value={"artifacts": [artifact(expired=True)]}):
-            self.assertIsNone(cache.lookup_package(KEY))
 
     def test_restore_checks_identity_before_download(self):
         ignored = [artifact(expired=True), artifact(name="pkg-other"), artifact(id=99),

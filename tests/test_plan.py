@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import plan
+from ci_scripts.plan import plan
 
 
 HRX = "1" * 40
@@ -49,7 +49,9 @@ class PlanTests(unittest.TestCase):
                          {"backend": "vulkan", "source_sha": BINARY, "artifact": None, "release": release})
         steps = result["steps"]
         self.assertEqual([s["runner"] for s in steps], ["github"] * 2 + ["dogwood"] * 5)
-        self.assertEqual([s["script"] for s in steps[:2]], ["scripts/restore_package.py", "scripts/fetch_vulkan.py"])
+        self.assertEqual([s["script"] for s in steps[:2]], [
+            "ci_scripts/execute/prepare/restore_package.py", "ci_scripts/execute/prepare/fetch_vulkan.py",
+        ])
         self.assertEqual([s["id"] for s in steps[:2]], [hrx, vulkan])
         self.assertIn("56", steps[0]["args"])
         self.assertIn("19", steps[0]["args"])
@@ -70,6 +72,23 @@ class PlanTests(unittest.TestCase):
                 self.assertEqual((args["--context"], args["--corpus"], args["--chunks"]),
                                  ("256", "data/wiki-test", str(request.get("chunks", 1))))
 
+    def test_third_benchmark_needs_only_a_registry_entry_to_plan(self):
+        prefill = plan.Benchmark(
+            binary="llama-bench", assets=("model",), integers=(plan.Integer("prompt_tokens", default=128),),
+            flags=("binary", "model", "prompt_tokens"),
+        )
+        request = {"benchmark": "prefill", "target": HRX, "model": "tinystories"}
+        with patch.dict(plan.BENCHMARKS, prefill=prefill), patch.object(plan, "lookup_package", return_value=None):
+            result = plan.plan([DECODE, request])
+        package, decode, measurement = result["steps"]
+        self.assertEqual(decode["script"], "benchmarks/decode.py")
+        self.assertEqual(measurement, {
+            "id": "run-0002", "runner": "dogwood", "script": "benchmarks/prefill.py",
+            "args": ["--binary", f"packages/{package['id']}/bin/llama-bench", "--model", "data/tinystories",
+                     "--prompt_tokens", "128", "--output", "results/run-0002.json"],
+            "output": "results/run-0002.json",
+        })
+
     def test_requests_reject_invalid_data_before_any_github_query(self):
         invalid = ([], {}, [DECODE] * 257, [None], [dict(DECODE, target="master")],
                    [dict(DECODE, benchmark="unknown")], [dict(DECODE, model="wiki-test")],
@@ -87,20 +106,34 @@ class PlanTests(unittest.TestCase):
     def test_recipe_changes_key_and_cold_hrx_needs_only_model(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / "scripts").mkdir()
+            prepare = root / "ci_scripts/execute/prepare"
+            prepare.mkdir(parents=True)
             (root / "catalog.json").write_text(json.dumps(CATALOG))
             for name in plan.RECIPE_FILES["hrx"]:
-                (root / "scripts" / name).write_text(name)
+                (prepare / name).write_text(name)
             with patch.object(plan, "ROOT", root), patch.object(plan, "lookup_package", return_value=None):
                 first = plan.plan([DECODE])
-                (root / "scripts/build_llama_hrx.sh").write_text("new build")
+                (prepare / "build_llama_hrx.sh").write_text("new build")
                 second = plan.plan([DECODE])
         key, = first["packages"]
         self.assertNotIn(key, second["packages"])
         self.assertEqual(first["assets"], {"tinystories": CATALOG["tinystories"]})
         step = first["steps"][0]
         self.assertEqual((step["script"], step["args"]),
-                         ("scripts/prepare_hrx.py", ["--sha", HRX, "--output", f"artifacts/{key}"]))
+                         ("ci_scripts/execute/prepare/prepare_hrx.py", ["--sha", HRX, "--output", f"artifacts/{key}"]))
+
+    def test_only_exact_unexpired_trusted_upload_on_later_page(self):
+        key = "pkg-" + "a" * 64
+        item = {"name": key, "id": 23, "workflow_run": {"id": 31}, "expired": False, "digest": ASSET_DIGEST}
+        ignored = [dict(item, expired=True), dict(item, name="run-0001"), dict(item, digest=None),
+                   dict(item, workflow_run=None), dict(item, workflow_run={"id": 51})]
+        endpoint = f"repos/{plan.REPO}/actions/artifacts?name={key}&per_page=100&page="
+        pages = {endpoint + "1": {"artifacts": ignored * 20}, endpoint + "2": {"artifacts": [item]}}
+        with (patch.object(plan, "api", side_effect=pages.__getitem__),
+              patch.object(plan, "trusted_run", side_effect=lambda run_id: run_id == 31)):
+            self.assertEqual(plan.lookup_package(key), {"id": 23, "run_id": 31})
+            pages[endpoint + "2"] = {"artifacts": []}
+            self.assertIsNone(plan.lookup_package(key))
 
     def test_release_pointer_and_annotated_tag_resolve_to_actual_binary_commit(self):
         pointer = b"b123\n"

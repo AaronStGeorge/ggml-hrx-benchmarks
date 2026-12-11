@@ -48,7 +48,7 @@ def stage(plan_path):
     packages.mkdir()
     for key, pkg in plan["packages"].items():
         if pkg["artifact"] is not None:
-            subprocess.run([sys.executable, "scripts/execute.py", "--plan", plan_path,
+            subprocess.run([sys.executable, "ci_scripts/execute/execute.py", "--plan", plan_path,
                             "--runner", "github", "--step", key], check=True)
             shutil.move(Path("artifacts") / key, packages / key)
         else:

@@ -34,10 +34,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           printf '%s\n' "$REQUESTS" > "$RUNNER_TEMP/requests.json"
-          python3 scripts/plan.py --requests-file "$RUNNER_TEMP/requests.json" --output "$RUNNER_TEMP/plan.json"
+          python3 -m ci_scripts.plan.plan --requests-file "$RUNNER_TEMP/requests.json" --output "$RUNNER_TEMP/plan.json"
       - name: Summarize plan and select jobs
         id: matrix
-        run: python3 scripts/workflow_plan.py "$RUNNER_TEMP/plan.json"
+        run: python3 ci_scripts/plan/workflow_plan.py "$RUNNER_TEMP/plan.json"
       - name: Publish plan
         id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -71,7 +71,7 @@ jobs:
         id: previous
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/workflow_stage.py check-upload "$KEY"
+        run: python3 ci_scripts/execute/prepare/workflow_stage.py check-upload "$KEY"
       - name: Install HRX build dependencies
         if: steps.previous.outputs.exists == 'false' && matrix.backend == 'hrx'
         run: |
@@ -90,7 +90,7 @@ jobs:
           sudo apt-get install -y libvulkan1 libgomp1
       - name: Execute package step
         if: steps.previous.outputs.exists == 'false'
-        run: python3 scripts/execute.py --plan "$RUNNER_TEMP/planning/plan.json" --runner github --step "$KEY"
+        run: python3 ci_scripts/execute/execute.py --plan "$RUNNER_TEMP/planning/plan.json" --runner github --step "$KEY"
       - name: Publish package
         if: steps.previous.outputs.exists == 'false'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -121,7 +121,7 @@ jobs:
       - name: Stage exact package artifacts and corpus
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/workflow_stage.py stage "$RUNNER_TEMP/inputs/plan.json"
+        run: python3 ci_scripts/execute/prepare/workflow_stage.py stage "$RUNNER_TEMP/inputs/plan.json"
       - name: Seal Dogwood inputs
         id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -161,7 +161,7 @@ jobs:
           path: ${{ runner.temp }}/${{ env.ATTEMPT }}
       - name: Run the ordered measurements
         id: measure
-        run: python3 -I scripts/dogwood.py
+        run: python3 -I ci_scripts/execute/dogwood_runner/dogwood.py
       - name: Save completed records
         if: always() && (steps.measure.outcome == 'success' || steps.measure.outcome == 'failure' || steps.measure.outcome == 'cancelled')
         id: relay
@@ -173,7 +173,11 @@ jobs:
           retention-days: 1
       - name: Confirm teardown and remove attempt
         if: always() && steps.init.outcome == 'success'
-        run: python3 -I scripts/dogwood.py --cleanup
+        run: python3 -I ci_scripts/execute/dogwood_runner/dogwood.py --cleanup
+      - name: Remove Dogwood repository checkout
+        if: always()
+        working-directory: ${{ github.workspace }}
+        run: find . -xdev -mindepth 1 -delete
 
   publish:
     name: Publish ${{ matrix.step }}

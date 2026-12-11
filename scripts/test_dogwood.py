@@ -82,11 +82,11 @@ class DogwoodTests(unittest.TestCase):
 
     def test_release_digest(self):
         directory = self.package([])
-        release = {"tag": "b42", "url": "https://example.test/asset", "digest": "sha256:" + "3"*64}
+        release = {"tag": "b42", "url": "https://example.test/asset", "digest": "sha256:" + "3" * 64}
         self.spec.update(backend="vulkan", release=release)
         manifest = directory / "source.json"
         metadata = json.loads(manifest.read_text())
-        metadata.update(backend="vulkan", release={**release, "digest": "sha256:" + "4"*64})
+        metadata.update(backend="vulkan", release={**release, "digest": "sha256:" + "4" * 64})
         manifest.write_text(json.dumps(metadata))
         with self.assertRaisesRegex(ValueError, "Vulkan release mismatch"):
             self.stage()
@@ -119,7 +119,7 @@ class DogwoodTests(unittest.TestCase):
         trusted = json.loads((dogwood.ROOT / "catalog.json").read_text())
         for alias, asset in [
             ("other", trusted["tinystories"]),
-            ("tinystories", {**trusted["tinystories"], "sha256": "1"*64}),
+            ("tinystories", {**trusted["tinystories"], "sha256": "1" * 64}),
             ("tinystories", {**trusted["tinystories"], "kind": "corpus"}),
         ]:
             with self.subTest(alias=alias, asset=asset):
@@ -190,14 +190,14 @@ class DogwoodTests(unittest.TestCase):
         job = self.attempt / "job"
         command = dogwood.create_command(self.attempt, job, ["--device", "/dev/dri/renderD128"])
         self.assertEqual(command.count("/app/scripts/execute.py"), 1)
-        self.assertEqual(command[command.index("--network")+1], "none")
-        self.assertEqual(command[command.index("--cap-drop")+1], "ALL")
+        self.assertEqual(command[command.index("--network") + 1], "none")
+        self.assertEqual(command[command.index("--cap-drop") + 1], "ALL")
         self.assertIn("--read-only", command)
         self.assertIn("--pull=never", command)
         self.assertIn("no-new-privileges", command)
         self.assertIn("ROCR_VISIBLE_DEVICES=0", command)
         self.assertIn(dogwood.IMAGE, command)
-        mounts = [command[i+1] for i, arg in enumerate(command) if arg == "--mount"]
+        mounts = [command[i + 1] for i, arg in enumerate(command) if arg == "--mount"]
         self.assertEqual(len(mounts), 3)
         self.assertTrue(all(mount.endswith(",readonly") for mount in mounts))
         self.assertIn(f"type=bind,src={job},dst=/job,readonly", mounts)
@@ -210,7 +210,8 @@ class DogwoodTests(unittest.TestCase):
               patch.object(subprocess, "check_output", return_value=f"{CID} {self.attempt.name}"),
               patch.object(subprocess, "run") as remove):
             dogwood.teardown(self.attempt)
-        remove.assert_called_once_with(["docker", "container", "rm", "--force", CID], check=True, timeout=15)
+        remove.assert_called_once_with(["docker", "container", "rm", "--force", CID], check=True, timeout=15,
+                                       stdout=sys.stderr)
         self.assertFalse((self.attempt / "container-requested").exists())
 
     def test_unowned_container_never_removed(self):
@@ -219,6 +220,15 @@ class DogwoodTests(unittest.TestCase):
               patch.object(subprocess, "check_output", return_value=f"{CID} someone-else"),
               patch.object(subprocess, "run") as remove):
             with self.assertRaisesRegex(RuntimeError, "ownership"):
+                dogwood.teardown(self.attempt)
+            remove.assert_not_called()
+
+    def test_replaced_container_never_removed(self):
+        (self.attempt / "container-requested").write_text(CID)
+        with (patch.object(dogwood, "list_container_names", return_value=[self.attempt.name]),
+              patch.object(subprocess, "check_output", return_value=f"{'0' * 64} {self.attempt.name}"),
+              patch.object(subprocess, "run") as remove):
+            with self.assertRaisesRegex(RuntimeError, "ID changed"):
                 dogwood.teardown(self.attempt)
             remove.assert_not_called()
 

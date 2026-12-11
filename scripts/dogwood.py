@@ -13,6 +13,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import secrets
 import selectors
 import shutil
 import signal
@@ -226,10 +227,10 @@ def remove_requested_container(attempt):
         return
     # The daemon can finish an interrupted create after the CLI exits. Only
     # start an acknowledged ID, and allow a pending create to become visible.
-    pending = not input_file(marker).read_bytes().strip()
+    acknowledged_id = input_file(marker).read_text().strip()
     deadline = time.monotonic() + LATE_CREATE_SECONDS
     while attempt.name not in list_container_names(f"name={attempt.name}"):
-        if not pending:
+        if acknowledged_id:
             marker.unlink()
             return
         if time.monotonic() >= deadline:
@@ -242,7 +243,10 @@ def remove_requested_container(attempt):
     ], text=True, timeout=10).split()
     if len(details) != 2 or not re.fullmatch(r"[0-9a-f]{64}", details[0]) or details[1] != attempt.name:
         raise RuntimeError(f"Container lacks ownership label for {attempt.name}")
-    subprocess.run(["docker", "container", "rm", "--force", details[0]], check=True, timeout=15)
+    if acknowledged_id and details[0] != acknowledged_id:
+        raise RuntimeError(f"Container ID changed for {attempt.name}")
+    subprocess.run(["docker", "container", "rm", "--force", details[0]], check=True, timeout=15,
+                   stdout=sys.stderr)
     if attempt.name in list_container_names(f"name={attempt.name}"):
         raise RuntimeError(f"Dogwood container still present: {attempt.name}")
     marker.unlink()
@@ -298,6 +302,11 @@ def main():
     parser.add_argument("--cleanup", action="store_true", help="Confirm teardown and remove uploaded attempt files")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+    # Actions interprets workflow commands in stderr, including logs emitted
+    # by upstream binaries. Only the launcher knows the token to resume them.
+    token = secrets.token_hex(32) if os.environ.get("GITHUB_ACTIONS") == "true" else None
+    if token:
+        print(f"::stop-commands::{token}", file=sys.stderr, flush=True)
     try:
         if os.environ.get("RUNNER_NAME") != RUNNER_NAME or os.getuid() == 0:
             raise RuntimeError(f"Expected the non-root {RUNNER_NAME} runner")
@@ -314,6 +323,9 @@ def main():
             subprocess.SubprocessError, KeyboardInterrupt) as exc:
         logging.error("Dogwood benchmark failed: %s", exc)
         return 1
+    finally:
+        if token:
+            print(f"\n::{token}::", file=sys.stderr, flush=True)
     return 0
 
 

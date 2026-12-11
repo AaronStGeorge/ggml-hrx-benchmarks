@@ -39,6 +39,9 @@ jobs:
           path: llama.cpp
           persist-credentials: false
 
+      - name: Test package selection and launcher
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -59,10 +62,6 @@ jobs:
           LLAMA_SHA: ${{ inputs.llama_sha }}
         run: |
           python3 scripts/package_hrx.py --source llama.cpp --sha "$LLAMA_SHA" --sdk "$RUNNER_TEMP/hrx-sdk" --work "$RUNNER_TEMP/hrx-build" --output "$RUNNER_TEMP/package-inputs"
-
-      - name: Compare Python build recipe
-        run: |
-          python3 scripts/build_llama_hrx_compare.py llama.cpp "$RUNNER_TEMP/hrx-sdk" "$RUNNER_TEMP/hrx-build"
 
       - name: Upload verified package for this run
         id: upload

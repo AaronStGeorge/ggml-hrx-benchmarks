@@ -22,6 +22,20 @@ class PackageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 package.check_revision(Path("unused"), "b" * 40)
 
+    def test_corrupt_package_is_rejected_before_launch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            attempt = Path(directory)
+            (attempt / "llama-hrx.tar.gz").write_bytes(b"corrupt")
+            (attempt / "source.json").write_text(json.dumps({"sha256": "0" * 64}))
+            with (patch.dict(os.environ, RUNNER_NAME=smoke.RUNNER_NAME),
+                  patch.object(smoke.os, "getuid", return_value=1004),
+                  patch.object(smoke, "gpu_options", return_value=[]),
+                  patch.object(smoke, "verified_model"),
+                  patch.object(smoke.subprocess, "run") as run):
+                with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                    smoke.run_smoke(attempt, attempt / "results")
+                run.assert_not_called()
+
     def test_launcher_uses_package_and_shared_tinystories(self):
         with tempfile.TemporaryDirectory() as directory:
             attempt = Path(directory) / "dogwood-hrx-smoke-1-1"

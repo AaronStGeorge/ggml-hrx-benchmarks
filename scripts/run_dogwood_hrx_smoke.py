@@ -35,10 +35,7 @@ BENCH_TIMEOUT_SECONDS = 300
 
 
 def verified_model() -> Path:
-    value = f"loom-assets/blob/sha256/{MODEL_SHA256}"
-    relative = Path(value)
-    if not value or relative.is_absolute() or ".." in relative.parts:
-        raise ValueError(f"Set DOGWOOD_GGUF_PATH to a file relative to {CACHE_ROOT}")
+    relative = Path("loom-assets/blob/sha256") / MODEL_SHA256
     cache = CACHE_ROOT.resolve()
     model = (cache / relative).resolve()
     if not model.is_relative_to(cache) or not model.is_file():

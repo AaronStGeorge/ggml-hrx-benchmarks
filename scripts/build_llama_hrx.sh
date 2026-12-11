@@ -2,13 +2,13 @@
 # Build the shared HRX SDK and an HRX-enabled Release llama-bench on a CPU host.
 set -euo pipefail
 
-source_dir=$(realpath "$1")
-sdk=$(realpath -m "$2")
-work=$(realpath -m "$3")
+source_dir=$(realpath "${1:?source checkout required}")
+sdk=$(realpath -m "${2:?SDK directory required}")
+work=$(realpath -m "${3:?build directory required}")
 mkdir -p "$work"
 export CMAKE_BUILD_PARALLEL_LEVEL=${CMAKE_BUILD_PARALLEL_LEVEL:-2}
 
-if [[ ! -f "$sdk/lib/cmake/hrx/hrx-config.cmake" ]]; then
+if [[ ! -f "$sdk/lib/cmake/hrx/hrx-config.cmake" || ! -x "$sdk/bin/loom-link" ]]; then
     curl --fail --location --retry 3 \
         https://github.com/ROCm/hrx-system/archive/refs/tags/v0.2.0.tar.gz \
         --output "$work/hrx.tar.gz"

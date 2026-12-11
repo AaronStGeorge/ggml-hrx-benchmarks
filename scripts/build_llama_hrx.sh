@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
-# Build the shared HRX SDK and an HRX-enabled Release llama-bench on a CPU host.
+# Build the shared HRX SDK and the Release measurement tools on a CPU host.
 set -euo pipefail
 
 source_dir=$(realpath "${1:?source checkout required}")
 sdk=$(realpath -m "${2:?SDK directory required}")
 work=$(realpath -m "${3:?build directory required}")
-mkdir -p "$work"
+mkdir -p "$work" "$(dirname "$sdk")"
 export CMAKE_BUILD_PARALLEL_LEVEL=${CMAKE_BUILD_PARALLEL_LEVEL:-2}
 
-if [[ ! -f "$sdk/lib/cmake/hrx/hrx-config.cmake" || ! -x "$sdk/bin/loom-link" ]]; then
+(
+    # Multiple local package builds can share RUNNER_TEMP and its SDK.
+    flock 9
+    if [[ -f "$sdk/LICENSE" && -f "$sdk/lib/cmake/hrx/hrx-config.cmake" && -x "$sdk/bin/loom-link" ]]; then
+        exit 0
+    fi
     curl --fail --location --retry 3 \
         https://github.com/ROCm/hrx-system/archive/refs/tags/v0.2.0.tar.gz \
         --output "$work/hrx.tar.gz"
@@ -28,11 +33,11 @@ if [[ ! -f "$sdk/lib/cmake/hrx/hrx-config.cmake" || ! -x "$sdk/bin/loom-link" ]]
         cmake --install build --prefix "$sdk" --component IREETool-loom-link
         cp LICENSE "$sdk/LICENSE"
     )
-fi
+) 9>"$sdk.lock"
 
 cmake -S "$source_dir" -B "$work/llama-build" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$sdk" \
     -DGGML_HRX=ON -DGGML_NATIVE=OFF -DBUILD_SHARED_LIBS=ON \
     -DLLAMA_BUILD_TESTS=OFF -DLLAMA_OPENSSL=OFF \
     -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON '-DCMAKE_INSTALL_RPATH=$ORIGIN'
-cmake --build "$work/llama-build" --target llama-bench
+cmake --build "$work/llama-build" --target llama-bench llama-perplexity

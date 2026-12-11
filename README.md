@@ -1,8 +1,10 @@
 # llama.cpp benchmarks on Dogwood
 
-Each dispatch produces one plan. Preparation supplies its inputs. Benchmarking
-records its measurements. If decode and perplexity request the same llama.cpp
-revision, they share one package and produce two separate results.
+The [benchmark workflow](.github/workflows/benchmarks.yml) takes a JSON request list
+and produces a plan and measurement artifacts. It can run directly or be called by
+another workflow. The [page workflow](.github/workflows/create-visualization.yml)
+generates that request list, calls the benchmark workflow, and renders the returned
+artifacts into HTML.
 
 | Phase | Reads | Produces |
 | --- | --- | --- |
@@ -11,24 +13,26 @@ revision, they share one package and produce two separate results.
 | **Benchmarking** · Dogwood GPU | The same plan, prepared packages, and verified data files | The [Dogwood runner](ci_scripts/execute/dogwood_runner/dogwood.py) starts one offline container for the run. The [executor](ci_scripts/execute/execute.py) runs each measurement in order of first request and writes one versioned JSON result for it. |
 | **HRX backend report** · GitHub CPU | A full HRX commit SHA selects the page's measurements. After Dogwood finishes, the renderer reads that run's plan and result files. | The [renderer](ci_scripts/render/report.py) first writes `requests.json`, then renders a model card with decode speed and perplexity for HRX and the published Vulkan baseline. Pages serves the HTML at `/<run_id>/`. |
 
-The [workflow](.github/workflows/benchmarks.yml) uses **GitHub Actions artifacts**
-to store and transfer these files. It can reuse a matching **package** for seven
-days. It publishes each **measurement** as `benchmark-<attempt>-run-NNNN`,
-starting at `0001`. Repeating the dispatch runs the benchmarks again.
+The benchmark workflow returns `plan_artifact_id` for `plan.json` and
+`records_artifact_id` for the bundle of `run-NNNN.json` measurements. Both belong
+to the caller's run. Each measurement is also published separately as
+`benchmark-<attempt>-run-NNNN`, starting at `0001`. A new dispatch runs fresh
+measurements and can reuse matching packages for seven days.
 
 ## Run it
 
 To publish an HRX backend report for every model in the catalog, dispatch the
-workflow with a full upstream llama.cpp commit SHA.
+page workflow with a full upstream llama.cpp commit SHA.
 
 ```bash
-gh workflow run benchmarks.yml --repo AaronStGeorge/ggml-hrx-benchmarks --ref main \
-  -f hrx_report_sha=d3178706c44cca43ac5f4c37b60715f9aa254938
+gh workflow run create-visualization.yml --repo AaronStGeorge/ggml-hrx-benchmarks --ref main \
+  -f hrx_sha=d3178706c44cca43ac5f4c37b60715f9aa254938
 ```
 
 The deployment summary links to the report. A new dispatch creates a new URL.
 A retry updates the same run directory. The `gh-pages` branch retains completed
-reports, and GitHub Actions deploys the complete archive.
+reports, and GitHub Actions deploys the complete archive. Add `-f plan_only=true`
+to preview the page's requests and plan on a hosted CPU.
 
 ### Custom benchmark requests
 

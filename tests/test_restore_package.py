@@ -14,8 +14,11 @@ from ci_scripts.execute.prepare import restore_package as cache
 
 KEY = "pkg-" + "a" * 64
 SHA = "b" * 40
+HEAD_SHA = "c" * 40
 RUN = {"head_repository": {"full_name": cache.REPO}, "repository": {"full_name": cache.REPO},
-       "head_branch": "main", "event": "workflow_dispatch", "path": cache.WORKFLOW}
+       "head_branch": "main", "head_sha": HEAD_SHA, "event": "workflow_dispatch", "path": cache.WORKFLOW}
+REFERENCE = {"path": f"{cache.REPO}/{cache.WORKFLOW}@{HEAD_SHA}", "sha": HEAD_SHA, "ref": "refs/heads/main"}
+CALLER = RUN | {"path": ".github/workflows/another-page.yml", "referenced_workflows": [REFERENCE]}
 
 
 def artifact(body=b"", **overrides):
@@ -24,16 +27,40 @@ def artifact(body=b"", **overrides):
 
 
 class CacheTests(unittest.TestCase):
-    def test_required_producer(self):
-        for override, expected in [({}, True), ({"path": ".github/workflows/other.yml"}, False),
-                                   ({"event": "pull_request"}, False), ({"head_branch": "other"}, False),
-                                   ({"head_repository": {"full_name": "someone/fork"}}, False),
-                                   ({"head_repository": None}, False),
-                                   ({"repository": {"full_name": "someone/fork"}}, False)]:
-            with self.subTest(override=override), patch.object(cache, "api", return_value=RUN | override):
-                cache.trusted_run.cache_clear()
-                self.assertIs(cache.trusted_run(31), expected)
+    def assert_run_trust(self, run, expected):
+        cache.trusted_run.cache_clear()
         self.addCleanup(cache.trusted_run.cache_clear)
+        with patch.object(cache, "api", return_value=run):
+            self.assertIs(cache.trusted_run(31), expected)
+
+    def test_requires_trusted_dispatch_for_direct_and_reusable_workflows(self):
+        for run in (RUN, CALLER):
+            for override, expected in [
+                ({}, True),
+                ({"event": "pull_request"}, False),
+                ({"head_branch": "other"}, False),
+                ({"head_repository": {"full_name": "someone/fork"}}, False),
+                ({"head_repository": None}, False),
+                ({"repository": {"full_name": "someone/fork"}}, False),
+            ]:
+                with self.subTest(path=run["path"], override=override):
+                    self.assert_run_trust(run | override, expected)
+
+    def test_caller_needs_exact_local_benchmark_reference(self):
+        unrelated = REFERENCE | {"path": f"{cache.REPO}/.github/workflows/other.yml@{HEAD_SHA}"}
+        for refs, expected in [
+            ([unrelated, REFERENCE], True),
+            ([], False),
+            ([unrelated], False),
+            ([REFERENCE | {"path": f"someone/fork/{cache.WORKFLOW}@{HEAD_SHA}"}], False),
+            ([REFERENCE | {"path": f"{cache.REPO}/{cache.WORKFLOW}@main"}], False),
+            ([REFERENCE | {"sha": "d" * 40}], False),
+            ([REFERENCE | {"ref": "refs/tags/main"}], False),
+            ([{"path": REFERENCE["path"], "sha": HEAD_SHA}], False),
+        ]:
+            with self.subTest(refs=refs):
+                self.assert_run_trust(CALLER | {"referenced_workflows": refs}, expected)
+        self.assert_run_trust(RUN | {"path": CALLER["path"]}, False)
 
     def test_restore_checks_identity_before_download(self):
         ignored = [artifact(expired=True), artifact(name="pkg-other"), artifact(id=99),

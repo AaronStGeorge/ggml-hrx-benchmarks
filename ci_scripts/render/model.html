@@ -1,0 +1,27 @@
+    <article>
+      <h2>$model</h2>
+      <table aria-label="$model benchmark results">
+        <thead>
+          <tr><th scope="col">Benchmark</th><th scope="col" class="hrx">HRX</th><th scope="col" class="vulkan">Vulkan</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Decode (t/s)<small>$tokens tokens · $repetitions repetitions</small></th>
+            <td class="hrx">$hrx_rate<span class="track" aria-hidden="true" style="--width: $hrx_width"></span></td>
+            <td class="vulkan">$vulkan_rate<span class="track" aria-hidden="true" style="--width: $vulkan_width"></span></td>
+          </tr>
+          <tr>
+            <th scope="row">Perplexity<small>$corpus · $context-token context · $chunks chunks</small></th>
+            <td>$hrx_ppl</td><td>$vulkan_ppl</td>
+          </tr>
+        </tbody>
+      </table>
+      <footer class="sources">
+        <h3>Source revisions</h3>
+        <dl>
+          <dt>HRX</dt><dd><a href="https://github.com/$upstream/commit/$hrx">$hrx</a></dd>
+          <dt>Vulkan</dt><dd><a href="https://github.com/$upstream/commit/$vulkan">$vulkan</a></dd>
+          <dt>Release</dt><dd>$tags</dd>
+        </dl>
+      </footer>
+    </article>

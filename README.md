@@ -31,9 +31,8 @@ Save a request list as `requests.json`. A full upstream commit SHA selects HRX.
 gh workflow run benchmarks.yml --repo AaronStGeorge/ggml-hrx-benchmarks --ref main -F requests=@requests.json
 ```
 
-Add `-f plan_only=true` to preview without a GPU. For execution, start Dogwood’s
-30-minute runner window when the GPU is available using
-`sudo systemctl restart actions.runner.AaronStGeorge-ggml-hrx-benchmarks.dogwood-hrx-benchmarks.service`.
+Add `-f plan_only=true` to preview without a GPU. For execution, dispatch when
+Dogwood’s GPU is available and its repository runner is online.
 
 The [workflow](.github/workflows/benchmarks.yml) publishes each completed measurement as
 `benchmark-<attempt>-run-NNNN`, numbered from 0001 in request order. Packages can

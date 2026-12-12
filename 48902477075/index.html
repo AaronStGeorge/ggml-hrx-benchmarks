@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>llama.cpp · HRX backend report</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #f2f2ea;
+      --muted: #abb2b0;
+      --line: #373e3f;
+      --hrx: #9ce3bc;
+      --vulkan: #c2c8d9;
+      --mono: "IBM Plex Mono", ui-monospace, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: #121516;
+      color: var(--ink);
+      font: 1rem/1.5 "Inter", system-ui, sans-serif;
+    }
+    main { max-width: 56rem; margin: auto; padding: 2rem clamp(1rem, 4vw, 3rem) 4rem; }
+    .masthead {
+      display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap;
+      gap: .5rem; border-bottom: 1px solid var(--line); padding-bottom: .8rem;
+      color: var(--muted); font: .82rem/1.5 var(--mono);
+    }
+    a { color: inherit; text-underline-offset: .22em; text-decoration-color: #737f7b; }
+    a:hover { color: var(--hrx); }
+    a:focus-visible { outline: 2px solid var(--hrx); outline-offset: 3px; }
+    h1 { font-size: clamp(2.4rem, 6vw, 4.4rem); letter-spacing: -.055em; line-height: 1.06; margin: .65em 0; }
+    article {
+      margin-top: 1.5rem; padding: clamp(1rem, 3vw, 2rem); border: 1px solid var(--line);
+      border-radius: .5rem; background: #1b2021; overflow-wrap: anywhere;
+    }
+    h2 { font-size: clamp(1.5rem, 4vw, 2rem); letter-spacing: -.035em; margin: 0 0 .7em; }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    th, td { vertical-align: top; padding: 1rem .65rem; text-align: left; }
+    th:first-child { width: 40%; padding-left: 0; }
+    th:last-child, td:last-child { padding-right: 0; }
+    thead th { font: .8rem/1.5 var(--mono); padding-block: .4rem; }
+    tbody tr { border-top: 1px solid var(--line); }
+    tbody th { font-weight: 550; }
+    small { display: block; margin-top: .2rem; font-size: .8rem; font-weight: 400; color: var(--muted); }
+    td { font: clamp(1rem, 2.8vw, 1.55rem)/1.25 var(--mono); font-variant-numeric: tabular-nums; }
+    .hrx { color: var(--hrx); }
+    .vulkan { color: var(--vulkan); }
+    .track { display: block; background: #353b3b; height: .25rem; margin-top: .65rem; }
+    .track::before { content: ""; display: block; width: var(--width); height: 100%; background: currentColor; }
+    .sources { border-top: 1px solid var(--line); padding-top: .8rem; }
+    h3 { font-size: .85rem; font-weight: 550; margin: 0 0 .4rem; }
+    dl { display: grid; grid-template-columns: auto 1fr; gap: .35rem 1rem; margin: 0; }
+    dt, dd { margin: 0; font: .78rem/1.6 var(--mono); color: var(--muted); }
+    @media (max-width: 32rem) {
+      main { padding-top: 1rem; }
+      th, td { padding-inline: .25rem; }
+      th:first-child { width: 32%; }
+      tbody th { font-size: .9rem; }
+      td { font-size: clamp(.76rem, 3.7vw, 1rem); }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="masthead">
+        <span>llama.cpp / Dogwood</span>
+        <a href="https://github.com/AaronStGeorge/ggml-hrx-benchmarks/actions/runs/48902477075">Run #48902477075</a>
+      </div>
+      <h1>HRX backend report</h1>
+    </header>
+    <article>
+      <h2>tinystories</h2>
+      <table aria-label="tinystories benchmark results">
+        <thead>
+          <tr><th scope="col">Benchmark</th><th scope="col" class="hrx">HRX</th><th scope="col" class="vulkan">Vulkan</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Decode (t/s)<small>32 tokens · 2 repetitions</small></th>
+            <td class="hrx">310.11<span class="track" aria-hidden="true" style="--width: 12.54%"></span></td>
+            <td class="vulkan">2,472.19<span class="track" aria-hidden="true" style="--width: 100.00%"></span></td>
+          </tr>
+          <tr>
+            <th scope="row">Perplexity<small>wiki-test · 128-token context · 2 chunks</small></th>
+            <td>6,260.7791</td><td>6,274.8693</td>
+          </tr>
+        </tbody>
+      </table>
+      <footer class="sources">
+        <h3>Source revisions</h3>
+        <dl>
+          <dt>HRX</dt><dd><a href="https://github.com/ggml-org/llama.cpp/commit/d3178706c44cca43ac5f4c37b60715f9aa254938">d3178706c44cca43ac5f4c37b60715f9aa254938</a></dd>
+          <dt>Vulkan</dt><dd><a href="https://github.com/ggml-org/llama.cpp/commit/1579b02545274244eb159d204218d8dfab37baf0">1579b02545274244eb159d204218d8dfab37baf0</a></dd>
+          <dt>Release</dt><dd><a href="https://github.com/ggml-org/llama.cpp/releases/tag/v1.1.1">v1.1.1</a> · binary <a href="https://github.com/ggml-org/llama.cpp/releases/tag/b12977">b12977</a></dd>
+        </dl>
+      </footer>
+    </article>
+
+  </main>
+</body>
+</html>
